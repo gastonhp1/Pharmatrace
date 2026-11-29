@@ -71,6 +71,7 @@ describe("verdict for the patient", () => {
     test("a printed expiry that is not the registered one is a red flag", () => {
         const v = verdict([batch()], undefined, "2029-03-31");
         assert.deepEqual([v.status, v.code], ["danger", "EXPIRY_MISMATCH"]);
+        assert.match(check(v, "expiry_match")[0].text, /vence el 31 de marzo de 2029, pero .* el 31 de marzo de 2028/);
         assert.equal(verdict([batch()], undefined, "2028-03-31").status, "ok");
     });
 
@@ -84,7 +85,7 @@ describe("verdict for the patient", () => {
         assert.equal(verdict([batch({ expiryDate: "2026-11-28" })]).code, "EXPIRED");
         const soon = verdict([batch({ expiryDate: "2026-12-10" })]);
         assert.equal(soon.status, "ok");
-        assert.match(check(soon, "expiry")[0].text, /en 11 días/);
+        assert.equal(check(soon, "expiry")[0].text, "Vence el 10 de diciembre de 2026, en 11 días.");
     });
 
     test("cold chain: broken and open, in quarantine, or reviewed and released", () => {
@@ -99,7 +100,12 @@ describe("verdict for the patient", () => {
         // Released by the regulator.
         v = verdict([batch({ quarantineCargo: "C1", releaseReason: "estabilidad documentada" })], [broken]);
         assert.equal(v.status, "ok");
-        assert.match(check(v, "cold_chain")[0].text, /se rompió en el viaje de el laboratorio a la droguería .* lo liberó: estabilidad documentada/);
+        assert.equal(
+            check(v, "cold_chain")[0].text,
+            "La cadena de frío se rompió en el viaje del laboratorio a la droguería: estuvo 35 minutos fuera del rango de temperatura, y se toleran 30 minutos. El regulador revisó el caso y liberó el lote: estabilidad documentada."
+        );
+        const seal = verdict([batch({ state: "IN_TRANSIT", owner: "DistMSP", pendingTo: "FarmaMSP" })], [shipment({ from: "DistMSP", to: "FarmaMSP", verdict: "COMPROMISED", reason: "seal broken at 1794000000" })]);
+        assert.match(check(seal, "cold_chain")[0].text, /en el viaje de la droguería a la farmacia: se abrió el precinto/);
     });
 
     test("no sensor on any leg is said, not hidden", () => {

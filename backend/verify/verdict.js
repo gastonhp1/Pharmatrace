@@ -14,6 +14,27 @@ const DAY = 24 * 3600 * 1000;
 
 const ORGS = { LabMSP: "el laboratorio", DistMSP: "la droguería", FarmaMSP: "la farmacia", RegMSP: "el regulador" };
 const org = (msp) => ORGS[msp] || msp;
+// "de" + org, with the contraction: del laboratorio, de la droguería.
+const fromOrg = (msp) => `de ${org(msp)}`.replace(/^de el /, "del ");
+
+const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+// 2027-12-31 -> 31 de diciembre de 2027
+const longDate = (iso) => {
+    const [y, m, d] = iso.split("-").map(Number);
+    return `${d} de ${MONTHS[m - 1]} de ${y}`;
+};
+const minutes = (s) => {
+    const m = Math.round(Number(s) / 60);
+    return m === 1 ? "1 minuto" : `${m} minutos`;
+};
+// The chaincode's reasons (contract/coldchain.go) in plain Spanish.
+function coldChainReason(reason) {
+    let m = /^(\d+) seconds out of range, the policy allows (\d+)$/.exec(reason || "");
+    if (m) return `estuvo ${minutes(m[1])} fuera del rango de temperatura, y se toleran ${minutes(m[2])}`;
+    m = /^seal broken at (\d+)$/.exec(reason || "");
+    if (m) return "se abrió el precinto de la valija sin autorización";
+    return reason || "la temperatura salió de rango";
+}
 
 // Most serious first.
 const SEVERITY = { danger: 3, warning: 2, info: 1, ok: 0 };
@@ -61,7 +82,7 @@ function verdictFor({ trace, printedExpiry = null, today = new Date() }) {
 
     // The box against the ledger.
     if (printedExpiry && printedExpiry !== first.expiryDate) {
-        add("expiry_match", "danger", `La caja dice que vence el ${printedExpiry}, pero el lote está registrado con vencimiento ${first.expiryDate}. Puede ser una caja adulterada.`, "EXPIRY_MISMATCH");
+        add("expiry_match", "danger", `La caja dice que vence el ${longDate(printedExpiry)}, pero el lote está registrado con vencimiento el ${longDate(first.expiryDate)}. Puede ser una caja adulterada.`, "EXPIRY_MISMATCH");
     }
 
     const recalled = batches.filter((b) => b.state === "RECALLED");
@@ -73,9 +94,10 @@ function verdictFor({ trace, printedExpiry = null, today = new Date() }) {
     }
 
     const daysLeft = Math.floor((Date.parse(`${first.expiryDate}T23:59:59Z`) - today.getTime()) / DAY);
-    if (daysLeft < 0) add("expiry", "danger", `Venció el ${first.expiryDate}.`, "EXPIRED");
-    else if (daysLeft <= 30) add("expiry", "info", `Vence el ${first.expiryDate}, en ${daysLeft === 0 ? "menos de un día" : `${daysLeft} días`}.`);
-    else add("expiry", "ok", `Vence el ${first.expiryDate}.`);
+    const expiry = longDate(first.expiryDate);
+    if (daysLeft < 0) add("expiry", "danger", `Venció el ${expiry}.`, "EXPIRED");
+    else if (daysLeft <= 30) add("expiry", "info", `Vence el ${expiry}, en ${daysLeft === 0 ? "menos de un día" : `${daysLeft} días`}.`);
+    else add("expiry", "ok", `Vence el ${expiry}.`);
 
     const quarantined = batches.filter((b) => b.state === "QUARANTINED");
     if (quarantined.length) {
@@ -88,14 +110,14 @@ function verdictFor({ trace, printedExpiry = null, today = new Date() }) {
     const broken = monitored.filter((s) => s.verdict === "COMPROMISED");
     const byId = new Map(batches.map((b) => [b.id, b]));
     for (const s of broken) {
-        const leg = `en el viaje de ${org(s.from)} a ${org(s.to)}`;
+        const leg = `en el viaje ${fromOrg(s.from)} a ${org(s.to)}`.replace(/ a el /, " al ");
         const inLeg = s.batchIds.map((id) => byId.get(id)).filter(Boolean);
         const released = inLeg.filter((b) => b.releaseReason && b.quarantineCargo === s.cargoId);
         const handled = inLeg.filter((b) => b.state === "RECALLED" || b.state === "QUARANTINED");
         if (inLeg.length && released.length + handled.length === inLeg.length && released.length) {
-            add("cold_chain", "info", `La cadena de frío se rompió ${leg} (${s.reason}). El regulador revisó el caso y lo liberó: ${released[0].releaseReason}.`);
+            add("cold_chain", "info", `La cadena de frío se rompió ${leg}: ${coldChainReason(s.reason)}. El regulador revisó el caso y liberó el lote: ${released[0].releaseReason}.`);
         } else if (!handled.length || handled.length < inLeg.length) {
-            add("cold_chain", "danger", `La cadena de frío se rompió ${leg}: ${s.reason}.`, "COLD_CHAIN_BROKEN");
+            add("cold_chain", "danger", `La cadena de frío se rompió ${leg}: ${coldChainReason(s.reason)}.`, "COLD_CHAIN_BROKEN");
         }
     }
     if (!broken.length) {
@@ -132,4 +154,4 @@ function verdictFor({ trace, printedExpiry = null, today = new Date() }) {
     };
 }
 
-module.exports = { verdictFor, notFound, HEADLINE };
+module.exports = { verdictFor, notFound, HEADLINE, coldChainReason, longDate };
