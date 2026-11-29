@@ -60,6 +60,12 @@ dispensa con `DispenseUnits` (algunas unidades, cada vez con el hash de la recet
 (todas las que quedan); cada entrega queda como registro aparte (`Dispensations`), y el lote pasa a
 `DISPENSED` cuando no quedan unidades. `BatchSplits` y `BatchDescendants` recorren las divisiones.
 
+**Trazabilidad pública de un lote** (`contract/trace.go`). `RegisterBatch` y `SplitBatch` indexan cada
+lote por GTIN (llevado a 14 dígitos, como lo trae un DataMatrix) y número de lote. `LotTrace(gtin, lot)`
+devuelve todos los lotes con ese GTIN y número de lote, y todos los cargamentos en los que viajaron sus
+unidades (sacados del historial de cada lote), con quién mandó a quién y el veredicto de cadena de frío.
+Es lo que usa `GET /api/verify` para responderle al paciente.
+
 `RecallBatch` retira el lote y todo lo que se dividió de él (hasta 200 lotes por transacción), sin
 tocar lo ya dispensado. Como cada lote lo tiene que endosar quien lo tiene, el recall de un lote
 repartido lo endosan todas esas orgs más el regulador; la API calcula quiénes son con

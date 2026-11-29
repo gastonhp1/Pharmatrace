@@ -54,7 +54,9 @@ req() {
 }
 expect() { [[ "$1" == "$2" ]] || fatal "expected '$2', got '$1'"; ok "$3 = $1"; }
 
-batch() { jq -nc --arg id "$1" '{batchId: $id, gtin: "07791234567890", product: "Vacuna antigripal", lot: "L-E2E", expiryDate: "2027-12-31", quantity: 1000}'; }
+# Each batch its own lot (and a GTIN with a valid check digit), so the public verification can tell them apart.
+GTIN=07791234567898
+batch() { jq -nc --arg id "$1" --arg gtin "$GTIN" '{batchId: $id, gtin: $gtin, product: "Vacuna antigripal", lot: ("L-" + $id), expiryDate: "2027-12-31", quantity: 1000}'; }
 simulate() { python3 "$REPO/iot/simulator/simulator.py" "$@"; }
 
 E1="E2E-$RUN-1" E2="E2E-$RUN-2" E3="E2E-$RUN-3"
@@ -139,6 +141,21 @@ expect "$(req GET "/api/batches/$E2/splits" 200 | jq -r '[.[].id] | join(",")')"
 # One recall reaches the part at the pharmacy too: Dist, Farma and the regulator endorse it.
 expect "$(req POST "/api/batches/$E2/recall" 200 '{"reason":"Desvío de calidad"}' | jq -r .state)" RECALLED "$E2"
 expect "$(req GET "/api/batches/$E2F" 200 | jq -r '"\(.state) \(.quantity) \(.dispensed)"')" "RECALLED 298 2" "$E2F (recalled with its lot)"
+
+step "8c. Public verification: what a patient sees after scanning the box (no API key)"
+# The DataMatrix of a box: GTIN, expiry (YYMMDD) and lot, the lot ended by the GS character.
+verify() { curl -sf --get "$API/api/verify" --data-urlencode "code=$1"; }
+code() { printf '01%s17271231%s' "$GTIN" "10L-$1"; }
+V=$(verify "$(code "$E1")")
+echo "$V" | jq -r '"  \(.status) \(.code): \(.headline)", (.checks[] | "    [\(.result)] \(.text)")'
+expect "$(echo "$V" | jq -r '"\(.status) \(.code)"')" "ok OK" "$E1: went the whole way in range and was dispensed"
+expect "$(verify "$(code "$E2")" | jq -r .code)" RECALLED "$E2 (recalled with its split part)"
+V=$(verify "$(code "$E3")")
+echo "$V" | jq -r '.checks[] | select(.id == "cold_chain") | "    [\(.result)] \(.text)"'
+expect "$(echo "$V" | jq -r '"\(.code) \([.checks[] | select(.id == "cold_chain") | .result] | join(","))"')" "NOT_AT_A_PHARMACY info" "$E3: cold chain broken and released, still at Dist"
+expect "$(curl -sf --get "$API/api/verify" --data-urlencode "gtin=$GTIN" --data-urlencode "lot=L-$E1" --data-urlencode expiry=2028-12-31 | jq -r .code)" EXPIRY_MISMATCH "a box printed with another expiry"
+expect "$(verify "$(code "NX$RUN")" | jq -r '"\(.status) \(.code)"')" "unknown NOT_FOUND" "a lot the network does not have"
+curl -s -o /dev/null -w '%{http_code}' --get "$API/api/verify" --data-urlencode "code=basura" | grep -q 400 && ok "an unreadable code -> 400"
 
 step "9. Errors map to HTTP statuses"
 req POST "/api/batches/$E2/recall" 409 '{"reason":"otra vez"}' | jq -c .
