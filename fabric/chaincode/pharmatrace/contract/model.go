@@ -57,6 +57,7 @@ const (
 	objDevice     = "device"
 	objMonitoring = "monitoring"
 	objSplitIndex = "parent~batch"
+	objLotIndex   = "gtin~lot~batch"
 	objDispense   = "dispensation"
 )
 

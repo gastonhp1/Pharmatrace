@@ -132,6 +132,9 @@ func (c *PharmaTrace) RegisterBatch(
 	if err := c.saveBatch(ctx, batch, ""); err != nil {
 		return nil, err
 	}
+	if err := indexLot(ctx, batch); err != nil {
+		return nil, err
+	}
 	return batch, emit(ctx, EventBatchRegistered, batchEvent{BatchID: batchID, Owner: msp, State: batch.State})
 }
 
