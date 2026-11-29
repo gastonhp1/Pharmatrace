@@ -145,7 +145,7 @@ expect "$(req GET "/api/batches/$E2F" 200 | jq -r '"\(.state) \(.quantity) \(.di
 step "8c. Public verification: what a patient sees after scanning the box (no API key)"
 # The DataMatrix of a box: GTIN, expiry (YYMMDD) and lot, the lot ended by the GS character.
 verify() { curl -sf --get "$API/api/verify" --data-urlencode "code=$1"; }
-code() { printf '01%s17271231%s%s' "$GTIN" "10L-$1" "$2"; }
+code() { printf '01%s17271231%s' "$GTIN" "10L-$1"; }
 V=$(verify "$(code "$E1")")
 echo "$V" | jq -r '"  \(.status) \(.code): \(.headline)", (.checks[] | "    [\(.result)] \(.text)")'
 expect "$(echo "$V" | jq -r '"\(.status) \(.code)"')" "ok OK" "$E1: went the whole way in range and was dispensed"
