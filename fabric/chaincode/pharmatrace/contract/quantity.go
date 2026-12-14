@@ -67,6 +67,9 @@ func (c *PharmaTrace) SplitBatch(ctx contractapi.TransactionContextInterface, ba
 	if err := putMarker(ctx, objSplitIndex, []string{batchID, newBatchID}); err != nil {
 		return nil, err
 	}
+	if err := indexLot(ctx, &part); err != nil {
+		return nil, err
+	}
 	return &part, emit(ctx, EventBatchSplit, batchEvent{
 		BatchID: batchID, Owner: batch.Owner, State: batch.State, NewBatchID: newBatchID, Quantity: quantity,
 	})

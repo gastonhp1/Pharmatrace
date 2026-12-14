@@ -55,6 +55,10 @@ no se publican, y el regulador co-firma cada operación.
 - **Notificaciones.** El chaincode emite un evento por cada cambio; la API los escucha y avisa a las orgs
   afectadas (un recall, un cargamento que perdió el frío, lotes en cuarentena, un envío en camino) por un feed y
   por webhooks.
+- **Verificación pública.** El paciente escanea el código de la caja (GS1 DataMatrix o un QR de GS1 Digital Link)
+  y recibe una respuesta en castellano: si el lote está registrado, si fue retirado, si está vencido o en
+  cuarentena, si el vencimiento impreso coincide con el registro, cómo viajó y si llegó a una farmacia. No hace
+  falta clave.
 - **Identidades.** Cada organización emite sus certificados con su propia Fabric CA. El gateway IoT se reconoce
   por un atributo de su certificado (`pharmatrace.role=iot-gateway`) que solo puede poner la CA de su org
   (control de acceso por atributo).
@@ -117,6 +121,7 @@ consorcio real cada org corre su propia API con solo su identidad.
 | POST | `/api/cargo/:id/dissolve` | Deshace un cargamento que no salió |
 | POST | `/api/orgs` | `mspId`, `role` (`manufacturer`, `distributor`, `pharmacy`) |
 | GET | `/api/orgs/:msp` · `/api/orgs/:msp/batches` | |
+| GET | `/api/verify` | Público. `?code=<lo que leyó el escáner>` o `?gtin=&lot=&expiry=YYYY-MM-DD`: el veredicto para el paciente |
 | GET | `/api/notifications` | `?org=<MSP>&severity=info\|warning\|critical&limit=50`, las más nuevas primero |
 | | `/api/iot/...` | Valijas, políticas, lecturas, anclaje y pruebas: ver [`iot/`](iot/README.md) |
 | | `/api/auth/...` · `/api/box/...` | Login de usuarios (sesión Bearer) y tokens de apertura de la PharmaBox para la app móvil: ver [`iot/docs/BOX_UNLOCK.md`](iot/docs/BOX_UNLOCK.md) |
@@ -154,6 +159,32 @@ en `x-pharmatrace-signature: sha256=<HMAC-SHA256>`. El listener guarda un checkp
 procesó: después de un reinicio o de un corte sigue desde ahí, y un evento repetido no se notifica dos veces. La
 entrega por webhook es de mejor esfuerzo (tres intentos): el registro es el feed.
 
+## Verificación para el paciente
+
+`GET /api/verify` acepta lo que trae la caja en cualquiera de sus formas: la cadena que devuelve un lector de
+DataMatrix (`]d2` + `01` GTIN, `17` vencimiento AAMMDD, `10` lote...), el texto impreso debajo
+(`(01)07791234567898(17)271231(10)L1`) o una URL de GS1 Digital Link. El chaincode busca el lote por GTIN y número
+de lote (`LotTrace`, índice `gtin~lot~batch`, con el GTIN llevado a 14 dígitos) y devuelve todos sus lotes y todos
+los viajes; la API arma el veredicto (`backend/verify/verdict.js`):
+
+| Código | Estado | Cuándo |
+| --- | --- | --- |
+| `EXPIRY_MISMATCH` | danger | El vencimiento impreso no es el registrado: posible caja adulterada |
+| `RECALLED` | danger | El regulador retiró el lote o una parte de él |
+| `EXPIRED` | danger | Ya venció |
+| `QUARANTINED` | danger | Viajó con la cadena de frío rota y el regulador todavía no decidió |
+| `COLD_CHAIN_BROKEN` | danger | Un tramo con la cadena rota que nadie revisó |
+| `NOT_AT_A_PHARMACY` | warning | Según el registro, ninguna parte del lote llegó a una farmacia |
+| `NOT_FOUND` | unknown | La red no tiene ese lote |
+| `OK` | ok | Nada de lo anterior |
+
+La respuesta trae además cada chequeo con su texto, para mostrarlo tal cual. No incluye IDs internos, precios ni
+hashes de pacientes. Está limitada a 30 consultas por minuto por IP (detrás de un ingress, configurá
+`TRUST_PROXY` para que la IP sea la del cliente).
+
+Como las unidades no tienen número de serie, la respuesta es sobre el **lote**: si se retiró una parte, cualquier
+caja de ese lote da `RECALLED`, porque no hay forma de saber de qué parte salió.
+
 ## Tests
 
 ```bash
@@ -181,6 +212,9 @@ y corre ahí también el smoke test, el recorrido por HTTP y el runbook de certi
 - **Modelo:** la cadena es fija (laboratorio → droguería → farmacia), sin devoluciones. Los lotes se cuentan en
   unidades y se pueden dividir, pero las unidades no tienen número de serie, como pide el sistema de trazabilidad de
   ANMAT. Un recall alcanza hasta 200 lotes de un mismo lote de origen en una transacción; si son más, va por partes.
+- **Verificación pública:** responde por lote, no por unidad, así que no detecta una caja clonada de un lote real.
+  Los lotes registrados antes del índice por GTIN y lote dan `NOT_FOUND`. El límite de consultas vive en la memoria
+  de un proceso.
 - **Despliegue:** Docker Compose y kind (Helm). AKS con GitOps es el paso siguiente: falta publicar la imagen del
   chaincode en un registro, exponer gRPC con TLS passthrough y cargar los Secrets de identidades desde Key Vault
   ([`fabric/docs/KUBERNETES.md`](fabric/docs/KUBERNETES.md)). Hasta entonces la API desplegada en el cluster no tiene

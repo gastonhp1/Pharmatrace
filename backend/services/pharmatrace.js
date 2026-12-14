@@ -38,6 +38,8 @@ function createPharmaService({ ledger, manufacturer = "LabMSP", auditor = REGULA
         batchesByOwner: (mspId) => read("BatchesByOwner", mspId),
 
         getBatchSplits: (batchId) => read("BatchSplits", batchId),
+        // Every batch of a lot (by GTIN and lot, as a box carries them) and its shipments.
+        lotTrace: (gtin, lot) => read("LotTrace", gtin, lot),
         getBatchDescendants: (batchId) => read("BatchDescendants", batchId),
         getDispensations: (batchId) => read("Dispensations", batchId),
 

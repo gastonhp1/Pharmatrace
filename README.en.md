@@ -57,6 +57,9 @@ The deeper docs (`fabric/`, `iot/`) are in Spanish.
 - **Notifications.** The chaincode emits an event for every change; the API listens to them and tells the orgs
   involved (a recall, a cargo that lost its cold chain, batches in quarantine, a shipment on its way) through a
   feed and webhooks.
+- **Public verification.** A patient scans the box (GS1 DataMatrix or a GS1 Digital Link QR) and gets an answer in
+  Spanish: whether the lot is registered, recalled, expired or quarantined, whether the printed expiry matches the
+  ledger, how it travelled and whether it reached a pharmacy. No key needed.
 - **Identities.** Each organization issues its certificates with its own Fabric CA. The IoT gateway is
   recognized by an attribute in its certificate (`pharmatrace.role=iot-gateway`), which only its org's CA can
   set (attribute-based access control).
@@ -120,6 +123,7 @@ consortium each org runs its own API with only its own identity.
 | POST | `/api/cargo/:id/dissolve` | Undoes a cargo that has not left yet |
 | POST | `/api/orgs` | `mspId`, `role` (`manufacturer`, `distributor`, `pharmacy`) |
 | GET | `/api/orgs/:msp` · `/api/orgs/:msp/batches` | |
+| GET | `/api/verify` | Public. `?code=<what the scanner read>` or `?gtin=&lot=&expiry=YYYY-MM-DD`: the verdict for the patient |
 | GET | `/api/notifications` | `?org=<MSP>&severity=info\|warning\|critical&limit=50`, newest first |
 | | `/api/iot/...` | Cases, policies, readings, anchoring and proofs: see [`iot/`](iot/README.md) |
 | | `/api/auth/...` · `/api/box/...` | User login (Bearer session) and PharmaBox unlock tokens for the mobile app: see [`iot/docs/BOX_UNLOCK.md`](iot/docs/BOX_UNLOCK.md) |
@@ -157,6 +161,31 @@ With `WEBHOOK_URLS` every notification is also sent as a JSON POST; with `WEBHOO
 after a restart or a lost connection it resumes where it was; a repeated event is not notified twice. Webhook
 delivery is best effort (three attempts): the feed is the record.
 
+## Verification for the patient
+
+`GET /api/verify` takes what the box carries in any of its forms: the string a DataMatrix reader returns (`]d2` +
+`01` GTIN, `17` expiry YYMMDD, `10` lot...), the text printed under it (`(01)07791234567898(17)271231(10)L1`) or a
+GS1 Digital Link URL. The chaincode looks the lot up by GTIN and lot number (`LotTrace`, a `gtin~lot~batch` index
+with the GTIN padded to 14 digits) and returns every batch of it and every shipment; the API builds the verdict
+(`backend/verify/verdict.js`):
+
+| Code | Status | When |
+| --- | --- | --- |
+| `EXPIRY_MISMATCH` | danger | The printed expiry is not the registered one: possibly a tampered box |
+| `RECALLED` | danger | The regulator recalled the lot or a part of it |
+| `EXPIRED` | danger | It already expired |
+| `QUARANTINED` | danger | It travelled with a broken cold chain and the regulator has not decided yet |
+| `COLD_CHAIN_BROKEN` | danger | A leg with a broken cold chain nobody reviewed |
+| `NOT_AT_A_PHARMACY` | warning | According to the ledger, no part of the lot reached a pharmacy |
+| `NOT_FOUND` | unknown | The network does not have that lot |
+| `OK` | ok | None of the above |
+
+The answer also lists every check with its text, ready to show. It has no internal IDs, prices or patient hashes.
+It is limited to 30 queries a minute per IP (behind an ingress, set `TRUST_PROXY` so the IP is the client's).
+
+Units have no serial numbers, so the answer is about the **lot**: if a part was recalled, any box of that lot gets
+`RECALLED`, because there is no way to tell which part it came from.
+
 ## Tests
 
 ```bash
@@ -185,6 +214,8 @@ HTTP trip and the certificate runbook there too.
 - **Model:** the chain is fixed (manufacturer → distributor → pharmacy), with no returns. Batches are counted in
   units and can be split, but units have no serial numbers, which Argentina's ANMAT traceability system requires.
   A recall reaches up to 200 batches of one lot in a single transaction; past that it has to go by parts.
+- **Public verification:** it answers per lot, not per unit, so it does not catch a box cloned from a real lot.
+  Batches registered before the GTIN-and-lot index give `NOT_FOUND`. The rate limit lives in one process's memory.
 - **Deployment:** Docker Compose and kind (Helm). AKS with GitOps is the next step: it needs the chaincode image in
   a registry, gRPC exposed with TLS passthrough and the identity Secrets loaded from Key Vault
   ([`fabric/docs/KUBERNETES.md`](fabric/docs/KUBERNETES.md)). Until then the API deployed in the cluster has no

@@ -7,10 +7,13 @@ const { iotRoutes } = require("./routes/iot");
 const { authRoutes } = require("./routes/auth");
 const { boxRoutes } = require("./routes/box");
 const { notificationRoutes } = require("./routes/notifications");
+const { verifyRoutes } = require("./routes/verify");
 
 // The HTTP API. Services are passed in so the tests can run it against a fake ledger.
-function createApp({ pharma, iot, users, box, notifications, env = process.env }) {
+function createApp({ pharma, iot, users, box, notifications, verify, env = process.env }) {
     const app = express();
+    // Behind an ingress, req.ip is the proxy's unless Express trusts it (the /api/verify limit is per IP).
+    if (env.TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(env.TRUST_PROXY) ? Number(env.TRUST_PROXY) : env.TRUST_PROXY);
     app.use(cors());
     app.use(express.json());
 
@@ -25,6 +28,7 @@ function createApp({ pharma, iot, users, box, notifications, env = process.env }
         ownRules.some((p) => req.path === p || req.path.startsWith(p + "/")) ? next() : writeGuard(req, res, next)
     );
 
+    app.use("/api/verify", verifyRoutes(pharma, verify));
     app.use("/api/batches", batchRoutes(pharma, env));
     app.use("/api/orgs", orgRoutes(pharma));
     app.use("/api/cargo", cargoRoutes(pharma));
